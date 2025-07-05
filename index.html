@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Chatbot</title>
+    <style>
+        body {
+            font-family: 'Arial', sans-serif;
+            margin: 0;
+            padding: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            background-color: #f5f5f5;
+        }
+
+        .chat-container {
+            width: 400px;
+            height: 600px;
+            border-radius: 10px;
+            box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);
+            display: flex;
+            flex-direction: column;
+            background-color: white;
+        }
+
+        .chat-header {
+            padding: 15px;
+            background-color: #4CAF50;
+            color: white;
+            border-top-left-radius: 10px;
+            border-top-right-radius: 10px;
+            text-align: center;
+        }
+
+        .chat-messages {
+            flex: 1;
+            padding: 15px;
+            overflow-y: auto;
+        }
+
+        .message {
+            margin-bottom: 15px;
+            padding: 10px 15px;
+            border-radius: 18px;
+            max-width: 70%;
+            word-wrap: break-word;
+        }
+
+        .user-message {
+            background-color: #e3f2fd;
+            margin-left: auto;
+            border-bottom-right-radius: 5px;
+        }
+
+        .bot-message {
+            background-color: #f1f1f1;
+            margin-right: auto;
+            border-bottom-left-radius: 5px;
+        }
+
+        .chat-input-container {
+            display: flex;
+            flex-direction: column;
+            padding: 15px;
+            border-top: 1px solid #ddd;
+            gap: 10px;
+        }
+
+        .message-input-row {
+            display: flex;
+            gap: 10px;
+        }
+
+        .chat-input {
+            flex: 1;
+            padding: 10px;
+            border: 1px solid #ddd;
+            border-radius: 20px;
+            outline: none;
+        }
+
+        .chat-button {
+            padding: 10px 20px;
+            background-color: #4CAF50;
+            color: white;
+            border: none;
+            border-radius: 20px;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+
+        .chat-button:hover {
+            background-color: #45a049;
+        }
+
+        .typing-indicator {
+            color: #888;
+            font-style: italic;
+            padding: 10px;
+        }
+
+        .file-input-row {
+            display: flex;
+            gap: 10px;
+        }
+
+        #fileInput {
+            display: none;
+        }
+    </style>
+</head>
+<body>
+<div class="chat-container">
+    <div class="chat-header">
+        <h2>AI Chatbot</h2>
+    </div>
+    <div class="chat-messages" id="chatMessages">
+        <div class="bot-message message">
+            <strong>Chatbot:</strong> Hello! How can I help you today?
+        </div>
+    </div>
+    <div class="chat-input-container">
+        <div class="message-input-row">
+            <input type="text" id="messageInput" class="chat-input" placeholder="Type your message here..." autocomplete="off">
+            <button id="sendButton" class="chat-button">Send</button>
+        </div>
+        <div class="file-input-row">
+            <input type="file" id="fileInput" style="display: none;">
+            <button id="uploadButton" class="chat-button">Upload File</button>
+        </div>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/sockjs-client@1.5.0/dist/sockjs.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/stomp.js/2.3.3/stomp.min.js"></script>
+<script>
+    document.addEventListener('DOMContentLoaded', function() {
+        const chatMessages = document.getElementById('chatMessages');
+        const messageInput = document.getElementById('messageInput');
+        const sendButton = document.getElementById('sendButton');
+        const uploadButton = document.getElementById('uploadButton');
+
+
+        const socket = new SockJS('http://localhost:8400/ws');
+        const stompClient = Stomp.over(socket);
+        let isConnected = false;
+
+        function connectWebSocket() {
+            stompClient.connect({}, function(frame) {
+                console.log('Connected: ' + frame);
+                isConnected = true;
+                loadHistory();
+
+                stompClient.subscribe('/topic/messages', function(message) {
+                    const chatMessage = JSON.parse(message.body);
+                    if (chatMessage.sender && chatMessage.content) {
+                        displayMessage(chatMessage.sender, chatMessage.content);
+                    }
+                });
+
+                const sessionId = stompClient.ws._transport.url.split('/')[5];
+                stompClient.subscribe('/topic/files/' + sessionId, function(message) {
+                    const response = JSON.parse(message.body);
+                    if (response.success) {
+                        displayMessage('Chatbot', 'I received your file. Here are the key points:\n' + response.content);
+                    } else {
+                        displayMessage('System', 'File processing error: ' + response.message);
+                    }
+                });
+
+            }, function(error) {
+                console.error('WebSocket Error: ', error);
+                displayMessage('System', 'Failed to connect to chatbot. Please refresh the page.');
+                isConnected = false;
+                setTimeout(connectWebSocket, 5000);
+            });
+        }
+
+        connectWebSocket();
+
+        function loadHistory() {
+            if (isConnected) {
+                stompClient.send("/app/history", {});
+                stompClient.subscribe('/topic/history', function(history) {
+                    const messages = JSON.parse(history.body);
+                    if (messages.length > 0) {
+                        chatMessages.innerHTML = '';
+                    }
+                    messages.forEach(msg => {
+                        if (msg.sender && msg.content) {
+                            displayMessage(msg.sender, msg.content);
+                        }
+                    });
+                });
+            }
+        }
+
+   function displayMessage(sender, content) {
+    const typingIndicator = document.querySelector('.typing-indicator');
+    if (typingIndicator) typingIndicator.remove();
+
+    const messageElement = document.createElement('div');
+    messageElement.classList.add('message');
+    messageElement.classList.add(sender === 'Chatbot' ? 'bot-message' : 'user-message');
+
+    // Fix content display (handle both string and array cases)
+    const displayContent = Array.isArray(content) ? content.join('') : content;
+    messageElement.innerHTML = `<strong>${sender}:</strong> ${displayContent}`;
+
+    chatMessages.appendChild(messageElement);
+    chatMessages.scrollTop = chatMessages.scrollHeight;
+}
+
+        function showTypingIndicator() {
+            const typingElement = document.createElement('div');
+            typingElement.classList.add('typing-indicator');
+            typingElement.textContent = 'Chatbot is typing...';
+            chatMessages.appendChild(typingElement);
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+        }
+
+        function sendMessage() {
+            const message = messageInput.value.trim();
+            if (message && isConnected) {
+                displayMessage('User', message);
+                showTypingIndicator();
+                stompClient.send("/app/chat", {}, JSON.stringify({ sender: 'User', content: message }));
+                messageInput.value = '';
+            }
+        }
+
+        uploadButton.addEventListener('click', () => fileInput.click());
+
+        fileInput.addEventListener('change', async (e) => {
+            const file = e.target.files[0];
+            if (!file || !isConnected) return;
+
+            displayMessage('System', 'Uploading file...');
+
+            const formData = new FormData();
+            formData.append('file', file);
+            formData.append('sessionId', stompClient.ws._transport.url.split('/')[5]);
+
+            try {
+                const response = await fetch('http://localhost:8400/api/files/upload', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const result = await response.json();
+                if (!result.success) {
+                    displayMessage('System', 'Upload failed: ' + result.message);
+                }
+            } catch (error) {
+                displayMessage('System', 'Upload error: ' + error.message);
+            }
+
+            fileInput.value = '';
+        });
+
+        sendButton.addEventListener('click', sendMessage);
+        messageInput.addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') {
+                sendMessage();
+            }
+        });
+    });
+</script>
+</body>
+</html>
